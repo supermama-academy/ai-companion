@@ -2,6 +2,8 @@
 
 Tauri 2 tray app. Window loads `http://127.0.0.1:38888`. Closing hides to the tray; Quit stops the Bun sidecar.
 
+Desktop builds require Rust 1.92 or newer.
+
 ```bash
 # backend already running is fine; otherwise the sidecar starts it
 cd package

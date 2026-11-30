@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "AI Companion local WhatsApp gateway"
 authors = ["AI Companion"]
 edition = "2021"
-rust-version = "1.77"
+rust-version = "1.92"
 
 [lib]
 name = "ai_companion_lib"
@@ -17,6 +17,9 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-shell = "2"
+
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = "2.5.5"
 
 [profile.release]
 panic = "abort"
