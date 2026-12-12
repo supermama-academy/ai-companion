@@ -1,6 +1,6 @@
 # Agent Relay
 
-Companion's **Agents** page installs and manages local Codex lifecycle hooks and
+Companion's **Agents** page installs and manages local Codex, Claude Desktop Code, Antigravity and Qoder lifecycle hooks, plus
 the DeepSeek Desktop Host plugin. Relay's web, iOS and Android UI connects to the
 Mac's private Tailscale HTTPS endpoint and sends native question answers.
 
@@ -28,7 +28,7 @@ All routes are relative to `/api/v1/relay-admin` and restricted to the local Mac
 | Method | Path | Effect |
 | --- | --- | --- |
 | GET | `/status` | Integration capabilities, network state, and event history |
-| POST | `/integrations/:harness/enable` | Install and enable `deepseek` or `codex` |
+| POST | `/integrations/:harness/enable` | Install and enable `deepseek`, `codex`, `claude`, `antigravity`, or `qoder` |
 | POST | `/integrations/:harness/disable` | Stop routing and release native questions |
 | POST | `/integrations/:harness/uninstall` | Remove Companion's integration |
 | POST | `/network/enable` | Configure the private Serve route |
@@ -72,3 +72,22 @@ The Codex integration observes ordinary local sessions and preserves hook JSON,
 including completion text when Codex supplies it. It does not claim native
 question replies. DeepSeek forwards committed session events and its original
 built-in question through the public Host API. It adds no model-facing content.
+
+## Additional harnesses
+
+Claude Desktop, Antigravity and Qoder currently fail native-answer acceptance.
+Their activity hooks can be installed independently. The capability fields
+`nativeAnswerStatus` and `nativeAnswerReason` distinguish verified, unverified,
+and failed native support; `installation` contains detected macOS metadata and
+`eventsObserved` reports whether retained activity exists. The remote UI renders
+observed questions as informational. They cannot be submitted through the answer
+endpoint. Each raw hook uses `/ingress/<harness>` with the local integration
+bearer. It returns immediately and adds no model-facing content.
+
+User-level hook files are `~/.claude/settings.json`,
+`~/.gemini/config/hooks.json`, and `~/.qoder/settings.json`. The installer preserves
+other configuration. Restart Qoder/Antigravity after changing their hook files
+and start a new session. Claude's local Code surface must be accessible to the
+account before live verification. See the root repository's
+`demo/agent-notifier/additional-harness-results.md` for evidence and the specific
+roadblocks.
