@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import AgentsPage from './AgentsPage.svelte';
   import DetailDialog from './DetailDialog.svelte';
   import LinkDialog from './LinkDialog.svelte';
   import MessagesPage from './MessagesPage.svelte';
@@ -32,7 +33,7 @@ import SetupPage from './SetupPage.svelte';
 
   const current = $derived($route);
   /** Non-null only on the messages route, so the branches below stay type-safe. */
-  const history = $derived(current.id === 'phones' ? null : current.params);
+  const history = $derived(current.id === 'messages' ? current.params : null);
 
   async function refreshList(): Promise<void> {
     const listed = await listConnections();
@@ -126,6 +127,8 @@ import SetupPage from './SetupPage.svelte';
       <div class="page-body">
         <p class="hint">{$translate('common.loading')}</p>
       </div>
+    {:else if current.id === 'agents'}
+      <AgentsPage />
     {:else if current.id === 'setup'}
       <SetupPage />
     {:else if current.id === 'settings'}

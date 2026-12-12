@@ -1,3 +1,4 @@
+import type { RelayRuntime } from './relay';
 import { Hono } from 'hono';
 import { serveStatic } from 'hono/bun';
 import type { Context } from 'hono';
@@ -18,6 +19,7 @@ import { registerTtsRoutes, type TtsRoutesOptions } from './tts';
 import { registerDecisionRoutes, type DecisionRoutesOptions } from './decision';
 
 export interface AppOptions {
+  relay?: RelayRuntime;
   manager: ConnectionManager;
   /** Initial bearer token; live changes are held in-process and persisted. */
   token: string;
@@ -85,7 +87,7 @@ export function createApp(options: AppOptions): Hono {
   app.use('/api/*', async (c, next) => {
     // Not logged: the dashboard polls these every 2s, and the Settings routes
     // return the bearer token, which must never reach the log.
-    const quiet =
+    const quiet = c.req.path.startsWith('/api/v1/relay-admin') ||
       c.req.path === '/api/v1/im/health' ||
       c.req.path === '/api/v1/im/connection.json' ||
       c.req.path.startsWith('/api/v1/settings');
@@ -150,6 +152,14 @@ export function createApp(options: AppOptions): Hono {
     if (c.req.path === '/api/v1/im/health') return next();
     return guard(c, next);
   });
+  if (options.relay) {
+    app.all('/api/v1/relay-admin/*', (c) => {
+      if (!isLocalRequest(c) || c.req.header('Tailscale-User-Login')) {
+        return c.json({ message: 'Use the local Companion app.' }, 403);
+      }
+      return options.relay!.admin(c.req.raw);
+    });
+  }
   // OpenAI-style paths sit outside /api, so the guard above does not cover them.
   app.use('/codex/*', guard);
   app.use('/v1/*', guard);

@@ -443,3 +443,7 @@ export function saveSettings(token: string): Promise<{ token: string }> {
 export function regenerateToken(): Promise<{ token: string }> {
   return request('/api/v1/settings/token/regenerate.json', { method: 'POST' });
 }
+
+export function relayRequest(path: string, write = false): Promise<any> {
+  return request('/api/v1/relay-admin' + path, write ? { method: 'POST' } : {});
+}

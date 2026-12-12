@@ -1,3 +1,5 @@
+import { runRelayHook } from './relay/hook';
+import { RelayRuntime } from './relay';
 import { createApp } from './app';
 import { existsSync } from 'node:fs';
 import { ConnectionManager } from './manager';
@@ -18,6 +20,11 @@ import { ConnectionStore } from './store';
 import { loadOrCreateConfig } from './token';
 import { QUEUE_TICK_MS } from './types';
 import { baileysFactory } from './whatsapp';
+
+if (process.argv.includes('--relay-hook')) {
+  await runRelayHook();
+  process.exit(0);
+}
 
 const port = listenPort();
 const host = listenHost();
@@ -120,7 +127,13 @@ console.log(
   `[companion] llm gateway ${config.llmEnabled ? 'enabled' : 'off'} (binary downloads from the Setup page)`,
 );
 
+const relay = new RelayRuntime(root, config.port);
+relay.start();
+process.once('SIGTERM', () => { relay.stop(); process.exit(0); });
+process.once('SIGINT', () => { relay.stop(); process.exit(0); });
+
 const app = createApp({
+  relay,
   manager,
   token: config.token,
   port: config.port,
@@ -141,7 +154,10 @@ console.log(`[companion] data ${root}`);
 export default {
   port: config.port,
   hostname: host,
-  fetch: app.fetch,
+  fetch(request: Request, server: Bun.Server<undefined>) {
+    if (new URL(request.url).pathname === '/api/v1/relay-admin/ingress/deepseek/questions') server.timeout(request, 0);
+    return app.fetch(request, server);
+  },
 };
 
 /**

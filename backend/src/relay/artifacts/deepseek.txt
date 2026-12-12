@@ -1,0 +1,142 @@
+import { readFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+
+export const inject = ["userQuestions"];
+
+// The installer writes this path into the plugin configuration.
+
+function postDaemon(connection, path, payload, signal) {
+  const body = JSON.stringify(payload);
+  return new Promise((resolve, reject) => {
+    // This socket stays open for the lifetime of the native question.
+    const outgoing = httpRequest({
+      hostname: "127.0.0.1",
+      port: connection.port,
+      path,
+      method: "POST",
+      agent: false,
+      signal,
+      headers: {
+        Authorization: `Bearer ${connection.token}`,
+        "Content-Type": "application/json",
+        "Content-Length": Buffer.byteLength(body),
+      },
+    }, incoming => {
+      if (incoming.statusCode !== 200) {
+        incoming.resume();
+        resolve(undefined);
+        return;
+      }
+      let text = "";
+      incoming.setEncoding("utf8");
+      incoming.on("data", chunk => { text += chunk; });
+      incoming.once("error", reject);
+      incoming.once("end", () => {
+        try {
+          resolve(JSON.parse(text));
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+    outgoing.once("error", reject);
+    outgoing.end(body);
+  });
+}
+
+function isNativeAnswer(answer, questions) {
+  if (!Array.isArray(answer?.answers) || answer.answers.length !== questions.length) return false;
+  const byId = new Map(answer.answers.map(item => [item?.id, item]));
+  return questions.every(question => {
+    const item = byId.get(question.id);
+    return Array.isArray(item?.selected) &&
+      item.selected.every(label => question.options?.some(option => option.label === label)) &&
+      (item.custom === undefined || typeof item.custom === "string");
+  });
+}
+
+export function apply(ctx, config) {
+  const connectionFile = config?.connectionPath;
+  const lifetime = new AbortController();
+  const sharedKey = Symbol.for("agent-relay.native-question-signals");
+  const nativeSignals = globalThis[sharedKey] ??= new WeakSet();
+  ctx.effect(() => () => lifetime.abort(), "agent-notifier: close local questions");
+  // Observe committed session events. This listener adds no conversation content.
+  let eventQueue = Promise.resolve();
+  ctx.on("session/event", (session, event) => {
+    if (lifetime.signal.aborted) return;
+    eventQueue = eventQueue.then(async () => {
+      try {
+        const connection = JSON.parse(await readFile(connectionFile, "utf8"));
+        if (!connection.enabled?.deepseek) return;
+        await postDaemon(connection, "/api/v1/relay-admin/ingress/deepseek/events", {
+          sessionId: session.id, workspace: session.header.cwd, event,
+        }, AbortSignal.any([lifetime.signal, AbortSignal.timeout(1500)]));
+      } catch { /* Observers never interrupt a native session. */ }
+    });
+  });
+  ctx.on("user-questions/request", async (questionRequest, next) => {
+    const { agent, questions, signal: turnSignal, wait } = questionRequest;
+    const session = agent?.session;
+    if (nativeSignals.has(turnSignal) || !session?.header.cwd ||
+        wait?.timed || questions.some(question => question.intent)) return next();
+
+    const signal = turnSignal ? AbortSignal.any([turnSignal, lifetime.signal]) : lifetime.signal;
+    let connection;
+    const workspace = session.header.cwd;
+    try {
+      const saved = JSON.parse(await readFile(connectionFile, "utf8"));
+      if (saved.enabled?.deepseek && Number.isInteger(saved.port) &&
+          saved.port > 0 && saved.port <= 65535 && /^[a-f0-9]{64}$/.test(saved.token)) connection = saved;
+    } catch {
+      // An unavailable bridge leaves the native answerer in charge.
+    }
+    turnSignal?.throwIfAborted();
+    if (!connection || lifetime.signal.aborted) return next();
+
+    const payload = {
+      workspace,
+      sessionId: session.id,
+      questions: questions.map(({ id, question, header, multiSelect, options }) => ({
+        id, question, header, isMultiSelect: multiSelect,
+        options: options?.map(({ label, description }) => ({ label, description: description ?? "" })),
+      })),
+    };
+
+    const relayId = crypto.randomUUID();
+    const native = new AbortController();
+    const dashboard = new AbortController();
+    const nativeSignal = turnSignal ? AbortSignal.any([turnSignal, native.signal]) : native.signal;
+    // Reuse the public answerer service with its own signal so we can close the
+    // Desktop form without cancelling the original turn or entering this listener twice.
+    nativeSignals.add(nativeSignal);
+    const fromDesktop = ctx.userQuestions.ask({ ...questionRequest, signal: nativeSignal });
+    const desktopResult = fromDesktop.then(answer => ({ answer, outcome: "desktop" }), error => {
+      if (error?.code === "ASK_CANCELLED") return { error, outcome: "canceled" };
+      throw error;
+    });
+    const fromDashboard = postDaemon(connection, "/api/v1/relay-admin/ingress/deepseek/questions", { ...payload, relayId },
+      AbortSignal.any([signal, dashboard.signal])).then(answer => {
+      if (!isNativeAnswer(answer, questions)) throw new Error("DeepSeek dashboard is unavailable.");
+      return { answer, outcome: "dashboard" };
+    });
+
+    let outcome = "canceled";
+    try {
+      const result = await Promise.any([desktopResult, fromDashboard]);
+      turnSignal?.throwIfAborted();
+      outcome = result.outcome;
+      if (result.error) throw result.error;
+      return result.answer;
+    } catch {
+      turnSignal?.throwIfAborted();
+      // Preserve the native error if neither answerer could supply a result.
+      return await fromDesktop;
+    } finally {
+      native.abort();
+      dashboard.abort();
+      void postDaemon(connection, "/api/v1/relay-admin/ingress/deepseek/settlements", { relayId, outcome },
+        AbortSignal.timeout(1_500)).catch(() => {});
+    }
+  }, { prepend: true });
+}

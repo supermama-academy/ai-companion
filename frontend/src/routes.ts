@@ -17,7 +17,7 @@ export type DirectionFilter = 'all' | 'in' | 'out';
  * (breadcrumb, back control, rail). Keep this list in sync with
  * {@link PRIMARY_PAGES}.
  */
-export type TopPageId = 'phones' | 'setup' | 'settings';
+export type TopPageId = 'phones' | 'setup' | 'settings' | 'agents';
 
 export type PageId = TopPageId | 'messages';
 
@@ -47,6 +47,7 @@ export interface RouteMeta {
 }
 
 export const ROUTES: Record<PageId, RouteMeta> = {
+  agents: { navLabelKey: 'nav.agents', titleKey: 'agents.title', hintKey: 'agents.hint', trail: [{key:'nav.agents'}], parent: null, nav: 'primary' },
   phones: {
     navLabelKey: 'nav.phones',
     titleKey: 'app.phonesTitle',
@@ -85,7 +86,7 @@ export const ROUTES: Record<PageId, RouteMeta> = {
  * Pages the rail lists, in display order. Every entry also declares
  * `nav: 'primary'` above.
  */
-export const PRIMARY_PAGES: readonly TopPageId[] = ['phones', 'setup', 'settings'];
+export const PRIMARY_PAGES: readonly TopPageId[] = ['agents', 'phones', 'setup', 'settings'];
 
 /**
  * The history view, filters included. These live in the hash query string so a
@@ -100,6 +101,7 @@ export interface MessagesParams {
 }
 
 export type MatchedRoute =
+  | { id: 'agents'; params: null }
   | { id: 'phones'; params: null }
   | { id: 'setup'; params: null }
   | { id: 'settings'; params: null }
@@ -127,6 +129,7 @@ export function messagesRoute(connectionId: string, filters: MessageFilters = {}
 }
 
 export function routeHash(route: MatchedRoute): string {
+  if (route.id === 'agents') return '#/agents';
   if (route.id === 'phones') return '#/';
   if (route.id === 'setup') return '#/setup';
   if (route.id === 'settings') return '#/settings';
@@ -154,6 +157,7 @@ export function parseRoute(hash = typeof location !== 'undefined' ? location.has
   const raw = hash.startsWith('#') ? hash.slice(1) : hash;
   const url = new URL(raw === '' ? '/' : raw, 'http://companion.local');
   const parts = url.pathname.split('/').filter((part) => part !== '');
+  if (parts[0] === 'agents') return pageRoute('agents');
   if (parts[0] === 'setup') return pageRoute('setup');
   if (parts[0] === 'settings') {
     return pageRoute('settings');
