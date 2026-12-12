@@ -107,7 +107,7 @@ export class Integrations {
     saveJson(path, hookConfiguration(config, harness, hookCommand, enable));
     this.state.notes[harness] = !enable ? 'Activity hooks disabled.' : harness === 'codex'
       ? 'Review and trust Agent Relay in Codex Settings → Hooks, then start a new session.'
-      : harness === 'claude' ? 'Activity hooks installed for local Code sessions. This Mac’s Free account cannot start Claude Code. No native answer bridge is enabled.'
+      : harness === 'claude' ? 'Activity hooks installed for local Code sessions. Review Claude Code account access and start a fresh local session. Native replies are unavailable.'
       : `Activity hooks installed. Restart ${harness === 'qoder' ? 'Qoder' : 'Antigravity'} and start a fresh session. Native questions remain in the agent app.`;
   }
   private async deepseek(install: boolean) {

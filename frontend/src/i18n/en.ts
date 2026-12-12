@@ -19,7 +19,7 @@ const en: Dict = {
   'agents.disabled': 'Disabled',
   'agents.notInstalled': 'Not installed',
   'agents.nativeAnswers': 'Native questions can be answered in Relay or DeepSeek.',
-  'agents.eventsOnly': 'Activity events. Native question replies are unverified.',
+  'agents.eventsOnly': 'Activity events only.',
   'agents.enable': 'Enable',
   'agents.disable': 'Disable',
   'agents.uninstall': 'Uninstall integration',

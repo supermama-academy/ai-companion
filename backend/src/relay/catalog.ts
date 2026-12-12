@@ -15,7 +15,7 @@ export const isHookHarness = (value: unknown): value is HookHarness => typeof va
 export const nativeAnswerSupport = {
   deepseek: { status: 'verified', reason: 'Original tool result verified with both native and Relay forms available.' },
   codex: { status: 'unverified', reason: 'Lifecycle hooks observe normal Desktop sessions. No verified native question reply interface.' },
-  claude: { status: 'failed', reason: 'Claude Desktop’s Code tab requires an account upgrade on this Mac. The documented pre-tool answer hook also runs before the native form; simultaneous native and Relay answering is unverified.' },
+  claude: { status: 'failed', reason: 'Desktop Code hooks run before the native form. No verified public plugin endpoint answers an already-open native question with both native and Relay forms available.' },
   antigravity: { status: 'failed', reason: 'App hooks gate ask_question but expose no native answer endpoint after the desktop form opens. Plugins package the same hooks. The earlier timed denial and CLI follow-up attempts do not meet native-answer requirements.' },
   qoder: { status: 'failed', reason: 'The documented desktop hooks can observe or gate tools. No supported pending desktop question reply endpoint is exposed by hooks or plugins; SDK input callbacks own separate sessions.' },
 } as const;
