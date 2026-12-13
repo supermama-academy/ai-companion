@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isHarness } from './catalog';
+import { isHarness, isHookHarness } from './catalog';
+import { hookObservation } from './observations';
 import { type Answer, type RelayEvent, answersOf, object } from './protocol';
 
 type Pending = { event: RelayEvent; finish: (answer?: Answer[]) => void };
@@ -18,6 +19,10 @@ export class RelayStore {
       if (!Array.isArray(saved)) throw Error('Invalid Relay history');
       this.history = saved.filter(e => object(e) && typeof e.id === 'string' &&
         isHarness(e.harness) && typeof e.sessionId === 'string' && object(e.payload));
+      for (const event of this.history) if (!event.questions && isHookHarness(event.harness)) {
+        const questions = hookObservation(event.harness, event.payload)?.questions;
+        if (questions) event.questions = questions;
+      }
       for (const event of this.history) if (['pending', 'submitted'].includes(event.answerStatus ?? '')) {
         event.answerStatus = 'closed'; event.note = 'Companion restarted. The original request is disconnected.';
       }

@@ -5,6 +5,7 @@ import { hookConfiguration } from '../src/relay/hook-config';
 import { hookObservation } from '../src/relay/observations';
 import { discoverApplications } from '../src/relay/discovery';
 import { RelayRuntime } from '../src/relay';
+import { RelayStore } from '../src/relay/store';
 
 const base = resolve(import.meta.dir, '../../../temp/relay-tests');
 mkdirSync(base, { recursive: true });
@@ -54,6 +55,26 @@ test('renamed macOS app is discovered by bundle ID rather than filename', () => 
   const app = discoverApplications([root])[0]!;
   expect(app.bundleId).toBe('com.openai.codex'); expect(app.version).toBe('test-version');
   expect(app.path).toEndWith('Renamed AI.app');
+});
+
+test('Codex sync and async questions render from native hook payloads and restored history without claiming a reply channel', () => {
+  const root = directory();
+  const asyncPayload = { session_id: 'desktop', hook_event_name: 'PreToolUse', tool_name: 'request_user_input_async', tool_use_id: 'native-call',
+    tool_input: { questions: [{ title: 'Choose a direction', options: ['Code', 'Explain', 'Plan'] }] } };
+  const observed = hookObservation('codex', asyncPayload)!;
+  expect(observed.questions?.[0]).toMatchObject({ id: '0', question: 'Choose a direction', options: [{ label: 'Code' }, { label: 'Explain' }, { label: 'Plan' }] });
+  expect(observed.payload).toBe(asyncPayload);
+  const sync = hookObservation('codex', { ...asyncPayload, tool_name: 'request_user_input', tool_input: {
+    questions: [{ id: 'native-id', header: 'Direction', question: 'Where next?', options: [{ label: 'Code', description: 'Work in the repo' }] }] } })!;
+  expect(sync.questions?.[0]?.id).toBe('native-id');
+  const store = new RelayStore(root);
+  const saved = store.add({ harness: 'codex', sessionId: 'desktop', type: 'PreToolUse', payload: asyncPayload });
+  const restored = new RelayStore(root);
+  expect(restored.history[0]?.id).toBe(saved.id);
+  expect(restored.history[0]?.questions).toEqual(observed.questions);
+  expect(restored.history[0]?.answerStatus).toBeUndefined();
+  expect(restored.answer(saved.id, { '0': { selected: [0] } })).toBe(409);
+  expect(restored.pending.size).toBe(0);
 });
 
 test('Antigravity observer returns only a neutral decision when daemon is unavailable', async () => {

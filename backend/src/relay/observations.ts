@@ -11,11 +11,12 @@ export function hookObservation(harness: HookHarness, input: unknown) {
   const tool = harness === 'antigravity' ? input.toolCall?.name : input.tool_name;
   const args = harness === 'antigravity' ? input.toolCall?.args : input.tool_input;
   let questions;
-  if (type === 'PreToolUse' && ['AskUserQuestion', 'ask_user_question', 'ask_question'].includes(tool) &&
+  if (type === 'PreToolUse' && ['AskUserQuestion', 'ask_user_question', 'ask_question', 'request_user_input', 'request_user_input_async'].includes(tool) &&
       object(args) && Array.isArray(args.questions)) {
     questions = questionsOf(args.questions.map((q: any, index: number) => {
       if (!object(q)) return q;
-      return { id: typeof q.id === 'string' && q.id ? q.id : String(index), question: q.question,
+      return { id: typeof q.id === 'string' && q.id ? q.id : String(index),
+        question: q.question ?? (harness === 'codex' ? q.question_title ?? q.title : undefined),
         ...(typeof q.header === 'string' && { header: q.header }),
         isMultiSelect: q.multiSelect === true || q.is_multi_select === true || q.isMultiSelect === true,
         options: Array.isArray(q.options) ? q.options.map((o: any) => typeof o === 'string' ? { label: o } :
