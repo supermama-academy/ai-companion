@@ -3,10 +3,17 @@ import type { Harness } from './catalog';
 export type Question = { id: string; question: string; header?: string; isMultiSelect?: boolean; options?: { label: string; description?: string }[] };
 export type Answer = { id: string; selected: string[]; custom?: string };
 export type RelayEvent = {
+  nativeCompletion?: { initialNumSteps: number; invocationNum: number };
+  answerHistory?: import('./answer-history').AnswerReceipt[];
+  nativeQuestion?: { callId: string; turnId: string | number };
+  nativeAnswerResult?: { callId: string; createdAt: string; answers: Answer[] };
+  context?: import('./context').QuestionContext;
   id: string; harness: Harness; sessionId: string; type: string; receivedAt: string;
   payload: Record<string, unknown>; questions?: Question[];
-  answerStatus?: 'pending' | 'submitted' | 'resolved' | 'answered-in-app' | 'closed';
+  answerStatus?: 'pending' | 'queued' | 'submitted' | 'resolved' | 'answered-in-app' | 'closed';
   outcome?: string; note?: string;
+  kind?: 'question' | 'completed'; turnId?: string | number; message?: string;
+  answerDelivery?: 'native' | 'controller' | 'computer-use';
 };
 export const object = (value: unknown): value is Record<string, any> => !!value && typeof value === 'object' && !Array.isArray(value);
 export function questionsOf(value: unknown): Question[] | undefined {

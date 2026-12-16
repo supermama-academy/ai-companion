@@ -1,4 +1,5 @@
 import { runRelayHook } from './relay/hook';
+import { runRelayController } from './relay/controller-cli';
 import { RelayRuntime } from './relay';
 import { createApp } from './app';
 import { existsSync } from 'node:fs';
@@ -23,6 +24,10 @@ import { baileysFactory } from './whatsapp';
 
 if (process.argv.includes('--relay-hook')) {
   await runRelayHook();
+  process.exit(0);
+}
+if (process.argv.includes('--relay-controller') || process.argv.includes('--relay-master')) {
+  await runRelayController();
   process.exit(0);
 }
 
@@ -155,7 +160,8 @@ export default {
   port: config.port,
   hostname: host,
   fetch(request: Request, server: Bun.Server<undefined>) {
-    if (new URL(request.url).pathname === '/api/v1/relay-admin/ingress/deepseek/questions') server.timeout(request, 0);
+    const path = new URL(request.url).pathname;
+    if (path === '/api/v1/relay-admin/ingress/deepseek/questions' || path === '/api/v1/relay-admin/live') server.timeout(request, 0);
     return app.fetch(request, server);
   },
 };

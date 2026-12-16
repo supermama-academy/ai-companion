@@ -2,6 +2,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSyn
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import deepseekSource from './artifacts/deepseek.txt' with { type: 'text' };
+import masterSource from './artifacts/master-host.txt' with { type: 'text' };
 import { type Harness } from './protocol';
 import { harnessIds, nativeAnswerSupport, type HookHarness } from './catalog';
 import { hookConfiguration } from './hook-config';
@@ -116,7 +117,8 @@ export class Integrations {
     if (install && existsSync(profileFile) && existsSync(join(directory, 'index.js'))) {
       const packages = JSON.parse(readFileSync(profileFile, 'utf8')).dependencies ?? {};
       if (packages['@agent-relay/deepseek'] === `link:${directory}` && !packages['@local/agent-notifier-deepseek'] &&
-          readFileSync(join(directory, 'index.js'), 'utf8') === deepseekSource) {
+          readFileSync(join(directory, 'index.js'), 'utf8') === deepseekSource &&
+          existsSync(join(directory, 'master.js')) && readFileSync(join(directory, 'master.js'), 'utf8') === masterSource) {
         this.state.notes.deepseek = 'Integration enabled. Both answer forms stay available.';
         return;
       }
@@ -132,6 +134,7 @@ export class Integrations {
     if (install) {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       writeFileSync(join(dir, 'index.js'), deepseekSource, { mode: 0o600 });
+      writeFileSync(join(dir, 'master.js'), masterSource, { mode: 0o600 });
       saveJson(join(dir, 'package.json'), { name: '@agent-relay/deepseek', version: '0.1.0', type: 'module', exports: './index.js',
         description: 'Agent Relay native question bridge', dsh: { bundle: { patch: './cordis.patch.yml' } } });
       // JSON is a YAML subset. The path is local configuration, never model context.

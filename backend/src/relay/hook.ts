@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { isHookHarness, type HookHarness } from './catalog';
 import { hookObservation } from './observations';
+import { readCodexContext } from './codex-context';
 
-/** Packaged observer only: no question waits, input rewrites, context, or tool replacement. */
+/** Packaged observer: raw delivery first; optional verified context never blocks the harness. */
 export async function runRelayHook() {
+  const budget = AbortSignal.timeout(1500);
   let harness: HookHarness = 'codex';
   let input: any;
   try {
@@ -22,9 +24,20 @@ export async function runRelayHook() {
       !/^[a-f0-9]{64}$/.test(connection.token)) return;
     const response = await fetch(`http://127.0.0.1:${connection.port}/api/v1/relay-admin/ingress/${harness}`, {
       method: 'POST', headers: { Authorization: `Bearer ${connection.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(input), signal: AbortSignal.timeout(1000), redirect: 'error',
+      body: JSON.stringify(input), signal: budget, redirect: 'error',
     });
+    const accepted = response.ok;
     await response.body?.cancel();
+    if (accepted && harness === 'codex' && hookObservation(harness, input)?.questions && !budget.aborted) {
+      const context = await readCodexContext(input, budget);
+      if (context && !budget.aborted) {
+        const enriched = await fetch(`http://127.0.0.1:${connection.port}/api/v1/relay-admin/ingress/codex/context`, {
+          method: 'POST', headers: { Authorization: `Bearer ${connection.token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(context), signal: budget, redirect: 'error',
+        });
+        await enriched.body?.cancel();
+      }
+    }
   } catch { /* An observer must never interrupt the harness. */ }
   finally {
     // Antigravity expects a neutral JSON decision; other hooks exit silently.

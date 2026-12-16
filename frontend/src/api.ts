@@ -444,6 +444,32 @@ export function regenerateToken(): Promise<{ token: string }> {
   return request('/api/v1/settings/token/regenerate.json', { method: 'POST' });
 }
 
-export function relayRequest(path: string, write = false): Promise<any> {
-  return request('/api/v1/relay-admin' + path, write ? { method: 'POST' } : {});
+export function relayRequest(path: string, write = false, body?: unknown): Promise<any> {
+  return request('/api/v1/relay-admin' + path, write ? { method: 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }) } : {});
+}
+
+/** One owned SSE connection; reconnect is explicit, never a polling loop. */
+export function watchRelay(onSnapshot: (value: any) => void, onError: (error: string) => void): () => void {
+  const controller = new AbortController();
+  void (async () => {
+    try {
+      const response = await fetch('/api/v1/relay-admin/live', { signal: controller.signal,
+        headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      if (!response.ok || !response.body) throw Error('Relay live connection unavailable.');
+      const reader = response.body.getReader(); const decoder = new TextDecoder(); let text = '';
+      try {
+        while (!controller.signal.aborted) {
+          const part = await reader.read(); if (part.done) break;
+          text += decoder.decode(part.value, { stream: true });
+          let end: number;
+          while ((end = text.indexOf('\n\n')) >= 0) {
+            const frame = text.slice(0, end); text = text.slice(end + 2);
+            if (frame.startsWith('data: ')) onSnapshot(JSON.parse(frame.slice(6)));
+          }
+        }
+      } finally { reader.releaseLock(); }
+      if (!controller.signal.aborted) throw Error('Live connection closed. Refresh to reconnect.');
+    } catch (error) { if (!controller.signal.aborted) onError(error instanceof Error ? error.message : String(error)); }
+  })();
+  return () => controller.abort();
 }

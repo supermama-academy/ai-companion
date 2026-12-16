@@ -1,3 +1,4 @@
+import { installMaster } from "./master.js";
 import { readFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 
@@ -55,16 +56,27 @@ function isNativeAnswer(answer, questions) {
   });
 }
 
-export function apply(ctx, config) {
+export async function apply(ctx, config) {
   const connectionFile = config?.connectionPath;
+  let master = { isMaster: () => false };
+  ctx.inject(["sessionController", "llm"], async scope => {
+    try { master = await installMaster(scope, connectionFile); }
+    catch { ctx.logger.warn("Agent Relay master unavailable; native question bridge remains active."); }
+  });
   const lifetime = new AbortController();
   const sharedKey = Symbol.for("agent-relay.native-question-signals");
   const nativeSignals = globalThis[sharedKey] ??= new WeakSet();
   ctx.effect(() => () => lifetime.abort(), "agent-notifier: close local questions");
   // Observe committed session events. This listener adds no conversation content.
   let eventQueue = Promise.resolve();
+  const observedSeq = new Map();
   ctx.on("session/event", (session, event) => {
-    if (lifetime.signal.aborted) return;
+    if (lifetime.signal.aborted || master.isMaster(session.id)) return;
+    // Capture synchronously: questions may overtake HTTP forwarding, never this cursor.
+    if (Number.isSafeInteger(event.seq)) {
+      observedSeq.delete(session.id); observedSeq.set(session.id, event.seq);
+      if (observedSeq.size > 128) observedSeq.delete(observedSeq.keys().next().value);
+    }
     eventQueue = eventQueue.then(async () => {
       try {
         const connection = JSON.parse(await readFile(connectionFile, "utf8"));
@@ -78,6 +90,7 @@ export function apply(ctx, config) {
   ctx.on("user-questions/request", async (questionRequest, next) => {
     const { agent, questions, signal: turnSignal, wait } = questionRequest;
     const session = agent?.session;
+    const contextThroughSeq = observedSeq.get(session?.id);
     if (nativeSignals.has(turnSignal) || !session?.header.cwd ||
         wait?.timed || questions.some(question => question.intent)) return next();
 
@@ -97,6 +110,7 @@ export function apply(ctx, config) {
     const payload = {
       workspace,
       sessionId: session.id,
+      ...(contextThroughSeq !== undefined && { contextThroughSeq }),
       questions: questions.map(({ id, question, header, multiSelect, options }) => ({
         id, question, header, isMultiSelect: multiSelect,
         options: options?.map(({ label, description }) => ({ label, description: description ?? "" })),

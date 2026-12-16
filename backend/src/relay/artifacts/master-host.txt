@@ -1,0 +1,97 @@
+import { createServer } from 'node:http';
+import { readFile, writeFile, rename, unlink } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
+
+const uuid = value => typeof value === 'string' && /^[a-f0-9-]{36}$/.test(value);
+async function save(path, value) { await writeFile(path+'.tmp',JSON.stringify(value),{mode:0o600}); await rename(path+'.tmp',path); }
+/** Public DSH Host services only; no Desktop renderer or private connection tokens. */
+export async function installMaster(ctx, connectionPath) {
+  const root=dirname(connectionPath), statePath=join(root,'master-host.json'), endpointPath=join(root,'master-endpoint.json');
+  const generation=randomUUID();
+  let state={sessionId:undefined,jobs:{}}, computer, busy, stopped=false;
+  try { state=JSON.parse(await readFile(statePath,'utf8')); } catch {}
+  for(const job of Object.values(state.jobs)) if(job.status==='admitted') job.status='uncertain';
+  const persist=()=>save(statePath,state);
+  await persist();
+  ctx.inject(['computerUse'], scope=>{
+    computer=scope.computerUse;
+    scope.effect(()=>()=>{computer=undefined});
+  });
+  const ready=()=>!!computer?.providerName;
+  const cancel=async id=>{
+    if(!busy||busy.id!==id)return;
+    const current=busy; clearTimeout(current.timer);
+    try { current.agent?.cancel({kind:'user'}); } catch {}
+  };
+  const notify=async(jobId,action,input)=>{
+    try {
+      const c=JSON.parse(await readFile(connectionPath,'utf8'));
+      const response=await fetch(`http://127.0.0.1:${c.port}/api/v1/relay-admin/ingress/master/${jobId}/${action}`,{
+        method:'POST',headers:{Authorization:`Bearer ${c.token}`,'Content-Type':'application/json'},
+        body:JSON.stringify(input),signal:AbortSignal.timeout(1500),redirect:'error'});
+      await response.body?.cancel();
+    } catch {}
+  };
+  const server=createServer(async(req,res)=>{
+    const reply=(status,body)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body))};
+    try {
+      const c=JSON.parse(await readFile(connectionPath,'utf8'));
+      const actual=Buffer.from(req.headers.authorization||''),expected=Buffer.from(`Bearer ${c.token}`);
+      if(actual.length!==expected.length||!timingSafeEqual(actual,expected)||req.headers['x-relay-generation']!==generation)return reply(401,{error:'Invalid master authorization or generation.'});
+      if(req.method!=='POST'||req.headers['content-type']!=='application/json')return reply(400,{error:'POST JSON required.'});
+      if(!c.enabled?.deepseek||stopped)return reply(503,{error:'DeepSeek integration is disabled.'});
+      let text='';for await(const chunk of req){text+=chunk;if(Buffer.byteLength(text)>131072)return reply(413,{error:'Job too large.'})}
+      let input;try{input=JSON.parse(text)}catch{return reply(400,{error:'Invalid JSON.'})}
+      if(req.url==='/master/status')return reply(200,{ready:ready(),provider:computer?.providerName,sessionId:state.sessionId,generation,busy:busy?.id});
+      if(req.url==='/master/cancel'){
+        if(!uuid(input.jobId))return reply(400,{error:'Invalid job.'});
+        await cancel(input.jobId);return reply(200,{canceled:true});
+      }
+      if(req.url!=='/master/dispatch')return reply(404,{error:'Not found.'});
+      if(!uuid(input.jobId)||typeof input.prompt!=='string'||input.prompt.length>16000||
+        !Number.isFinite(Date.parse(input.deadline))||Date.parse(input.deadline)<=Date.now()||Date.parse(input.deadline)>Date.now()+181000)return reply(400,{error:'Invalid job.'});
+      if(!ready())return reply(503,{error:'Enable DSH Computer Use and complete its permissions first.'});
+      if(state.jobs[input.jobId])return reply(409,{error:'Job already admitted; inspect its native session.'});
+      if(busy)return reply(409,{error:'The DSH master is busy.'});
+      if(Object.values(state.jobs).some(j=>j.status==='uncertain'))return reply(503,{error:'A previous master job has an uncertain outcome. Inspect its original dialog first.'});
+      // Reserve before asynchronous session restoration so concurrent requests cannot enter.
+      busy={id:input.jobId};
+      let found;
+      try {
+        if(state.sessionId){try{found=await ctx.sessionController.resolveAgent(state.sessionId);if(found?.error)found=undefined}catch{found=undefined}}
+        if(!found){const created=await ctx.sessionController.create({cwd:root});state.sessionId=created.sessionId;await ctx.sessionController.rename({sessionId:state.sessionId,title:'Agent Relay Master'});await persist();found=await ctx.sessionController.resolveAgent(state.sessionId)}
+        if(!found?.agent)throw Error('DSH could not restore the master session.');
+        if(found.agent.status==='running'||found.agent.inbox?.nextTurn?.length||found.agent.inbox?.nextStep?.length)throw Error('The dedicated master session is busy. No prompt was admitted.');
+        const selection=found.agent.model.current();
+        const model=selection&&await ctx.llm.resolveModelInfo(selection.provider,selection.model);
+        if(!model?.inputModalities?.includes('image'))throw Error('The configured master model must explicitly support image input. Select an image-capable model in DSH.');
+        state.jobs[input.jobId]={status:'admitted',sessionId:state.sessionId,createdAt:new Date().toISOString()};
+        const keys=Object.keys(state.jobs);for(const key of keys.slice(0,Math.max(0,keys.length-128)))delete state.jobs[key];
+        await persist();
+        busy.sessionId=state.sessionId;
+        busy.agent=found.agent;
+        await ctx.sessionController.prompt({requestId:input.jobId,sessionId:state.sessionId,mode:'queue',content:[{type:'text',text:input.prompt}]},new AbortController().signal);
+      } catch(error) {
+        // Once admission was attempted its outcome cannot authorize replay.
+        if(state.jobs[input.jobId]){state.jobs[input.jobId].status='uncertain';await persist();busy=undefined;return reply(502,{error:'Master prompt admission is uncertain.'})}
+        busy=undefined;return reply(503,{error:String(error?.message||error)});
+      }
+      const current=busy;
+      current.timer=setTimeout(()=>void cancel(input.jobId),Math.max(1,Date.parse(input.deadline)-Date.now()));
+      reply(202,{accepted:true,sessionId:state.sessionId,generation});
+      void found.agent.whenIdle().then(async()=>{
+        clearTimeout(current.timer);state.jobs[input.jobId].status='finished';await persist();
+        if(busy===current)busy=undefined;
+        await notify(input.jobId,'finished',{sessionId:current.sessionId});
+      }).catch(async()=>{clearTimeout(current.timer);if(busy===current)busy=undefined;await notify(input.jobId,'finished',{sessionId:current.sessionId})});
+    } catch(error) {reply(500,{error:'Master operation failed.'})}
+  });
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve)});
+  await save(endpointPath,{port:server.address().port,generation,pid:process.pid});
+  ctx.effect(()=>async()=>{
+    stopped=true;await cancel(busy?.id);server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
+    try{if(JSON.parse(await readFile(endpointPath,'utf8')).generation===generation)await unlink(endpointPath)}catch{}
+  });
+  return {isMaster:id=>id===state.sessionId};
+}
