@@ -11,10 +11,11 @@ import { RelayController } from './controller';
 import { RelayMaster } from './master';
 import { codexContextOf } from './context';
 import { DeepSeekContextCache } from './deepseek-context';
+import { CompanionConnections } from './connections';
 
 const prefix = '/api/v1/relay';
 const allowedOrigins = new Set(['capacitor://localhost', 'https://localhost', 'http://localhost:5190',
-  'http://127.0.0.1:5190', 'https://relay.supermama.academy']);
+  'http://127.0.0.1:5190', 'http://localhost:5185', 'http://127.0.0.1:5185', 'https://chat.supermama.academy', 'https://relay.supermama.academy']);
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
 const problem = (message: string, status = 400) => json({ error: message, message }, status);
 
@@ -26,6 +27,7 @@ export class RelayRuntime {
   readonly controller: RelayController;
   readonly master: RelayMaster;
   readonly contextCache: DeepSeekContextCache;
+  readonly connections: CompanionConnections;
   private server?: Bun.Server<{ deviceId?: string }>;
   private unsubscribe?: () => void;
   constructor(root: string, readonly localPort: number) {
@@ -34,6 +36,7 @@ export class RelayRuntime {
     this.contextCache = new DeepSeekContextCache(this.integrations.directory);
     this.network = new RelayNetwork(this.integrations.directory);
     this.devices = new RelayDevices(this.integrations.directory, () => this.store.publish());
+    this.connections = new CompanionConnections(this.integrations.directory, () => this.snapshot(), this.devices);
     this.controller = new RelayController(this.integrations.directory, this.store, this.integrations.connectionPath);
     this.master = new RelayMaster(this.integrations.directory, this.store, this.integrations.connectionPath);
   }
@@ -41,7 +44,7 @@ export class RelayRuntime {
     return { version: 1, companion: { id: this.integrations.state.id, name: hostname() },
       harnesses: this.integrations.detected().map(h => ({ ...h, messagesRelayed: this.store.counters[h.id] ?? 0,
         answerDelivery: h.nativeAnswers ? 'native' : ['antigravity','codex'].includes(h.id) && this.master.available(h.id as 'antigravity' | 'codex') ? 'computer-use' : h.id === 'codex' && this.controller.threadId ? 'controller' : 'unavailable', eventsObserved: this.store.history.some(e => e.harness === h.id) })),
-      devices: this.devices.list(), history: this.store.history };
+      devices: this.devices.list(), activity: this.store.history.filter(e => ['question','completed'].includes(e.kind ?? '')), history: this.store.history };
   }
   start() {
     this.server = Bun.serve<{ deviceId?: string }>({ hostname: '127.0.0.1', port: this.localPort + 1,
@@ -64,7 +67,7 @@ export class RelayRuntime {
           if (server.upgrade(request, { data: { deviceId } })) return;
           return problem('WebSocket required.', 400);
         }
-        const response = await this.remote(request);
+        const response = await this.connections.handle(request) ?? await this.remote(request);
         for (const [key, value] of headers) response.headers.set(key, value);
         return response;
       },
@@ -76,7 +79,8 @@ export class RelayRuntime {
       },
     });
     void this.network.restore(this.localPort + 1).catch(() => console.warn('[relay] Open Agents to restore the private connection.'));
-    this.unsubscribe = this.store.subscribe(() => this.server?.publish('relay', JSON.stringify(this.snapshot())));
+    this.connections.changed();
+    this.unsubscribe = this.store.subscribe(() => { this.server?.publish('relay', JSON.stringify(this.snapshot())); this.connections.changed(); });
   }
   async remote(request: Request) {
     const path = new URL(request.url).pathname;
@@ -217,5 +221,5 @@ export class RelayRuntime {
     }
     return problem('Not found.', 404);
   }
-  stop() { this.master.release(); this.store.release(); this.unsubscribe?.(); void this.server?.stop(true); }
+  stop() { this.connections.stop(); this.master.release(); this.store.release(); this.unsubscribe?.(); void this.server?.stop(true); }
 }

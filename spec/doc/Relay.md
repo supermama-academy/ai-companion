@@ -331,3 +331,59 @@ of delivery; `resolved` requires the original target turn's completion evidence.
 Relay uses these receipts for chronological outgoing answer bubbles, separately
 from question status and genuine completed-turn cards. Legacy history without
 verified receipts is not reconstructed.
+
+## Shared Companion connection protocol
+
+Version 1 remote endpoints now also include `/api/v1/companion/identity`,
+`/devices/register`, `/events` and `/connections/:id/ack`. They use the same
+loopback listener, Tailscale Serve identity and tailnet authorization as Relay;
+integration administration remains local. Legacy Relay HTTP/WSS endpoints remain
+compatible. Existing device IDs are retained, with optional app-ID metadata.
+
+Identity advertises feature IDs and allowed API prefixes. The Android client
+verifies the Companion UUID before registering its installation and opening an
+SSE subscription. Today's feature producer is `relay`; it sends the product
+snapshot (questions/completed turns, roster and capabilities), excluding unrelated
+raw tool chatter. Each retained card still includes its original detailed payload.
+
+SSE frames contain `version`, `type`, `connectionId`, `cursor`, and `feature`.
+Snapshot/event/reset frames additionally contain opaque feature `payload` and
+generic notification intents. An intent has stable `key`, `action`
+(`show`, `dismiss`, `baseline`), `feature`, `threadId`, optional `title`/`body`, and
+an identifier-only `target`. The Relay producer maps native question/completion
+records into these intents; the native plugin does not parse harness messages.
+
+The initial snapshot uses silent baseline intents. `Last-Event-ID` or the cursor
+query resumes from a retained journal position; replay merges each notification
+key to its latest action and supplies the latest snapshot. Unavailable cursors
+produce an explicit reset with silent baseline. Context/status enrichment cannot
+re-notify the same question. The local journal is bounded to 128 frames and 4 MiB
+(retaining the current snapshot), stored atomically in `connection-events.json`.
+
+A heartbeat is sent every 30 seconds. The client acknowledges the connection ID
+and cursor through the HTTPS ack route. Presence becomes online only after its
+first valid ack, and a lease without an ack for 75 seconds is closed. Acks update
+device last-seen without producing domain notifications. Stream cancellation,
+server stop and stale-lease cleanup remove subscriptions and timers.
+
+Android reception is owned by the optional shared Capacitor plugin's foreground
+service, not Relay's WebView. Its 75-second read timeout detects a stalled stream;
+recovery is capped at delays of 1, 2, 5, 10 and 30 seconds. Explicit disconnect
+prevents retries. Network changes, app foreground or a user reconnect may begin a
+new sequence. These transport timers were explicitly approved. This does not
+claim force-stop/reboot recovery or guaranteed Android Doze delivery.
+
+### Chat consumer and important-event retention
+
+Chat uses the existing Relay feature/answer endpoints with independent enrollment
+and local state. V1 snapshots optionally expose `activity`: question/completion
+cards with answer receipts and captured context. Clients prefer it while retaining
+`history` compatibility. Important cards have their own 200-event/4-MiB budget;
+diagnostic traffic remains bounded at 200 events/12 MiB. Active requests stay
+pinned. Both partitions persist atomically in the existing history file. Migration
+uses only retained verified records. Status/context updates do not increment
+counters. SSE carries important cards and native session IDs in notification
+targets; unrelated raw traffic cannot evict a just-answered question.
+
+Allowed browser origins include Chat's exact localhost port 5185 and
+`https://chat.supermama.academy`. No wildcard origin or public exposure is added.

@@ -5,6 +5,7 @@
   import { tr } from './i18n';
   let status = $state<any>(null), error = $state(''), busy = $state(false), qr = $state('');
   let dialog = $state<HTMLDialogElement>(), openedAt = $state('');
+  let knownDeviceIds = $state<string[]>([]);
   let pairButton = $state<HTMLButtonElement>();
   let stopUpdates: () => void = () => {};
   let controllerId = $state('');
@@ -12,7 +13,7 @@
   async function toggleMaster(harness: string) { busy = true; error = ''; try { await relayRequest('/master', true, { harness, enabled: !status.master?.targets?.[harness]?.enabled }); masterHost = await relayRequest('/master'); await refresh(); } catch(e) { error = String(e); } finally { busy = false; } }
   async function checkMaster() { busy = true; error = ''; try { masterHost = await relayRequest('/master'); } catch(e) { error = String(e); } finally { busy = false; } }
   function observe() { stopUpdates(); stopUpdates = watchRelay(next => { status = { ...status, ...next }; }, message => { error = message; }); }
-  const paired = $derived(openedAt && status?.devices?.find((d: any) => d.online && d.lastSeen >= openedAt));
+  const paired = $derived(openedAt && status?.devices?.find((d: any) => !knownDeviceIds.includes(d.id) && d.online && d.pairedAt >= openedAt && d.lastSeen >= openedAt));
   async function refresh() { status = await relayRequest('/status'); }
   async function saveController() {
     busy = true; error = '';
@@ -34,6 +35,7 @@
       if (!net.serving || !net.connected) throw Error($tr('agents.networkRequired'));
       qr = await toDataURL(JSON.stringify({ version: 1, id: status.companion.id, name: status.companion.name,
         address: net.address, ip: net.ip }), { width: 440, margin: 3, color: { dark: '#17201b', light: '#faf9f5' } });
+      knownDeviceIds = (status.devices || []).map((d: any) => d.id);
       openedAt = new Date().toISOString(); dialog?.showModal(); dialog?.querySelector('button')?.focus();
     } catch (e) { error = e instanceof Error ? e.message : String(e); }
     finally { busy = false; }

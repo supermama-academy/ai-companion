@@ -50,11 +50,15 @@ export class RelayStore {
   }
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   publish() {
-    // Keep pending cards while bounding accepted history by count and encoded bytes.
-    while (this.history.length > 200 || Buffer.byteLength(JSON.stringify(this.history)) > 12 * 1024 * 1024) {
-      const index = this.history.findLastIndex(e => !['pending', 'queued', 'submitted'].includes(e.answerStatus ?? ''));
-      if (index < 0) break;
-      this.history.splice(index, 1);
+    // Product cards and diagnostic hook traffic have independent retention.
+    // Pending native calls are never retired just to make space.
+    for (const product of [false,true]) {
+      const selected = () => this.history.filter(e => ['question','completed'].includes(e.kind ?? '') === product);
+      while (selected().length > 200 || Buffer.byteLength(JSON.stringify(selected())) > (product ? 4 : 12) * 1024 * 1024) {
+        const index = this.history.findLastIndex(e => ['question','completed'].includes(e.kind ?? '') === product && !['pending','queued','submitted'].includes(e.answerStatus ?? ''));
+        if (index < 0) break;
+        this.history.splice(index,1);
+      }
     }
     const next = this.path + '.tmp';
     writeFileSync(next, JSON.stringify(this.history), { mode: 0o600 }); renameSync(next, this.path);
